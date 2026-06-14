@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>サッカー試合記録</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #f5f5f3; color: #1a1a18; min-height: 100vh; padding: 1.5rem 1rem; }
+.app { max-width: 680px; margin: 0 auto; }
+h1 { font-size: 18px; font-weight: 500; margin-bottom: 1.5rem; color: #1a1a18; }
+.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 12px; }
+.timer-block { display: flex; align-items: baseline; gap: 10px; }
+.timer { font-size: 40px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 2px; color: #1a1a18; }
+.period-badge { font-size: 13px; padding: 3px 10px; border-radius: 8px; background: #e8e8e6; color: #5f5e5a; border: 0.5px solid #d3d1c7; }
+.score { font-size: 30px; font-weight: 500; color: #1a1a18; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 1.5rem; }
+.btn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 8px; border-radius: 12px; border: 0.5px solid #b4b2a9; background: #fff; cursor: pointer; font-size: 13px; font-weight: 500; color: #1a1a18; transition: background 0.15s; font-family: inherit; }
+.btn:hover { background: #f1efe8; }
+.btn:active { transform: scale(0.97); }
+.btn i { font-size: 22px; }
+.btn.kickoff i { color: #1D9E75; }
+.btn.shot i { color: #378ADD; }
+.btn.goal i { color: #D85A30; }
+.btn.halftime i { color: #BA7517; }
+.btn.second-half i { color: #1D9E75; }
+.btn.sub i { color: #7F77DD; }
+.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.35); align-items: center; justify-content: center; z-index: 100; }
+.modal-overlay.open { display: flex; }
+.modal { background: #fff; border-radius: 12px; border: 0.5px solid #d3d1c7; padding: 1.25rem; width: 300px; }
+.modal h3 { font-size: 15px; font-weight: 500; margin-bottom: 1rem; color: #1a1a18; }
+.modal label { font-size: 13px; color: #5f5e5a; display: block; margin-bottom: 4px; }
+.modal input, .modal select { width: 100%; margin-bottom: 12px; padding: 8px 10px; border: 0.5px solid #b4b2a9; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff; color: #1a1a18; }
+.modal-btns { display: flex; gap: 8px; margin-top: 4px; }
+.modal-btns button { flex: 1; padding: 8px; border-radius: 8px; border: 0.5px solid #b4b2a9; background: #fff; cursor: pointer; font-size: 13px; font-family: inherit; }
+.modal-btns button.primary { background: #e6f1fb; color: #185fa5; border-color: #85b7eb; }
+.log { border: 0.5px solid #d3d1c7; border-radius: 12px; overflow: hidden; }
+.log-header { padding: 10px 14px; background: #f1efe8; font-size: 13px; font-weight: 500; color: #5f5e5a; display: flex; justify-content: space-between; align-items: center; }
+.log-list { max-height: 300px; overflow-y: auto; background: #fff; }
+.log-item { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 0.5px solid #d3d1c7; font-size: 13px; color: #1a1a18; }
+.log-item:first-child { border-top: none; }
+.log-time { font-variant-numeric: tabular-nums; color: #888780; min-width: 46px; font-size: 12px; }
+.log-icon { font-size: 16px; width: 20px; text-align: center; }
+.empty-log { padding: 1.5rem; text-align: center; font-size: 13px; color: #888780; }
+.export-btn { font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 0.5px solid #b4b2a9; background: #fff; cursor: pointer; font-family: inherit; display: flex; align-items: center; gap: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>サッカー試合記録</h1>
+
+  <div class="header">
+    <div class="timer-block">
+      <span class="timer" id="timer">00:00</span>
+      <span class="period-badge" id="period-badge">試合前</span>
+    </div>
+    <div class="score" id="score" style="display:none">
+      <span id="score-home">0</span> - <span id="score-away">0</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <button class="btn kickoff" id="btn-kickoff" onclick="doKickoff()">
+      <i class="ti ti-player-play" aria-hidden="true"></i>キックオフ
+    </button>
+    <button class="btn shot" id="btn-shot" onclick="openModal('shot')" disabled>
+      <i class="ti ti-target" aria-hidden="true"></i>シュート
+    </button>
+    <button class="btn goal" id="btn-goal" onclick="openModal('goal')" disabled>
+      <i class="ti ti-ball-football" aria-hidden="true"></i>ゴール
+    </button>
+    <button class="btn halftime" id="btn-halftime" onclick="doHalftime()" disabled>
+      <i class="ti ti-player-pause" aria-hidden="true"></i>前半終了
+    </button>
+    <button class="btn second-half" id="btn-second-half" onclick="doSecondHalf()" disabled>
+      <i class="ti ti-player-play" aria-hidden="true"></i>後半開始
+    </button>
+    <button class="btn sub" id="btn-sub" onclick="openModal('sub')" disabled>
+      <i class="ti ti-arrows-exchange" aria-hidden="true"></i>交代
+    </button>
+  </div>
+
+  <div class="log">
+    <div class="log-header">
+      <span>記録</span>
+      <button class="export-btn" onclick="exportLog()">
+        <i class="ti ti-download" style="font-size:14px" aria-hidden="true"></i> エクスポート
+      </button>
+    </div>
+    <div class="log-list" id="log-list">
+      <div class="empty-log">記録はまだありません</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modal-overlay" onclick="closeModalOutside(event)">
+  <div class="modal" id="modal">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+    <div class="modal-btns">
+      <button onclick="closeModal()">キャンセル</button>
+      <button class="primary" onclick="confirmModal()">記録する</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let timerInterval = null;
+let elapsedSeconds = 0;
+let running = false;
+let phase = 'pre';
+let events = [];
+let currentModal = null;
+let scoreHome = 0;
+let scoreAway = 0;
+
+function pad(n) { return String(n).padStart(2, '0'); }
+function fmtTimer(s) { return pad(Math.floor(s / 60)) + ':' + pad(s % 60); }
+function nowTime() {
+  const d = new Date();
+  return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+function startTimer() {
+  if (running) return;
+  running = true;
+  timerInterval = setInterval(() => {
+    elapsedSeconds++;
+    document.getElementById('timer').textContent = fmtTimer(elapsedSeconds);
+  }, 1000);
+}
+
+function stopTimer() {
+  running = false;
+  clearInterval(timerInterval);
+}
+
+function resetTimer() {
+  stopTimer();
+  elapsedSeconds = 0;
+  document.getElementById('timer').textContent = '00:00';
+}
+
+function addEvent(type, icon, label, color) {
+  const e = { time: nowTime(), elapsed: fmtTimer(elapsedSeconds), type, label };
+  events.push(e);
+  const list = document.getElementById('log-list');
+  if (list.querySelector('.empty-log')) list.innerHTML = '';
+  const item = document.createElement('div');
+  item.className = 'log-item';
+  item.innerHTML = `<span class="log-time">${e.elapsed}</span><span class="log-icon" style="color:${color}"><i class="ti ${icon}" aria-hidden="true"></i></span><span>${label}</span><span style="margin-left:auto;font-size:11px;color:#888780">${e.time}</span>`;
+  list.insertBefore(item, list.firstChild);
+}
+
+function setBtn(id, enabled) {
+  document.getElementById(id).disabled = !enabled;
+}
+
+function doKickoff() {
+  startTimer();
+  phase = 'first';
+  document.getElementById('period-badge').textContent = '前半';
+  document.getElementById('score').style.display = '';
+  addEvent('kickoff', 'ti-player-play', 'キックオフ', '#1D9E75');
+  setBtn('btn-kickoff', false);
+  setBtn('btn-shot', true);
+  setBtn('btn-goal', true);
+  setBtn('btn-halftime', true);
+  setBtn('btn-sub', true);
+}
+
+function doHalftime() {
+  stopTimer();
+  phase = 'half';
+  document.getElementById('period-badge').textContent = '前半終了';
+  addEvent('halftime', 'ti-player-pause', '前半終了', '#BA7517');
+  setBtn('btn-shot', false);
+  setBtn('btn-goal', false);
+  setBtn('btn-halftime', false);
+  setBtn('btn-sub', false);
+  setBtn('btn-second-half', true);
+}
+
+function doSecondHalf() {
+  resetTimer();
+  startTimer();
+  phase = 'second';
+  document.getElementById('period-badge').textContent = '後半';
+  addEvent('second-half', 'ti-player-play', '後半開始', '#1D9E75');
+  setBtn('btn-second-half', false);
+  setBtn('btn-shot', true);
+  setBtn('btn-goal', true);
+  setBtn('btn-sub', true);
+  const hb = document.getElementById('btn-halftime');
+  hb.innerHTML = '<i class="ti ti-flag" aria-hidden="true"></i>試合終了';
+  hb.onclick = doMatchEnd;
+  hb.disabled = false;
+}
+
+function doMatchEnd() {
+  stopTimer();
+  phase = 'end';
+  document.getElementById('period-badge').textContent = '試合終了';
+  addEvent('end', 'ti-flag', '試合終了', '#BA7517');
+  setBtn('btn-shot', false);
+  setBtn('btn-goal', false);
+  setBtn('btn-halftime', false);
+  setBtn('btn-sub', false);
+}
+
+function openModal(type) {
+  currentModal = type;
+  const title = document.getElementById('modal-title');
+  const body = document.getElementById('modal-body');
+  if (type === 'shot') {
+    title.textContent = 'シュート記録';
+    body.innerHTML = `<label>背番号</label><input type="number" id="m-num1" placeholder="例: 10" min="1" max="99">`;
+  } else if (type === 'goal') {
+    title.textContent = 'ゴール記録';
+    body.innerHTML = `<label>得点者の背番号</label><input type="number" id="m-num1" placeholder="例: 9" min="1" max="99"><label>どちらのゴール？</label><select id="m-team"><option value="home">自チーム</option><option value="away">相手チーム</option></select>`;
+  } else if (type === 'sub') {
+    title.textContent = '選手交代';
+    body.innerHTML = `<label>退く選手の背番号</label><input type="number" id="m-num1" placeholder="例: 7" min="1" max="99"><label>入る選手の背番号</label><input type="number" id="m-num2" placeholder="例: 20" min="1" max="99">`;
+  }
+  document.getElementById('modal-overlay').classList.add('open');
+  setTimeout(() => { const f = document.getElementById('m-num1'); if (f) f.focus(); }, 50);
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('open');
+  currentModal = null;
+}
+
+function closeModalOutside(e) {
+  if (e.target === document.getElementById('modal-overlay')) closeModal();
+}
+
+function confirmModal() {
+  const num1El = document.getElementById('m-num1');
+  const num2El = document.getElementById('m-num2');
+  const num1 = num1El ? num1El.value.trim() : '';
+  const num2 = num2El ? num2El.value.trim() : '';
+
+  if (currentModal === 'shot') {
+    if (!num1) { num1El.focus(); return; }
+    addEvent('shot', 'ti-target', `シュート — #${num1}`, '#378ADD');
+  } else if (currentModal === 'goal') {
+    if (!num1) { num1El.focus(); return; }
+    const team = document.getElementById('m-team').value;
+    if (team === 'home') { scoreHome++; document.getElementById('score-home').textContent = scoreHome; }
+    else { scoreAway++; document.getElementById('score-away').textContent = scoreAway; }
+    const label = team === 'home' ? `ゴール — #${num1}（自チーム）` : `ゴール — #${num1}（相手チーム）`;
+    addEvent('goal', 'ti-ball-football', label, '#D85A30');
+  } else if (currentModal === 'sub') {
+    if (!num1 || !num2) { (num1 ? num2El : num1El).focus(); return; }
+    addEvent('sub', 'ti-arrows-exchange', `交代 — #${num1} → #${num2}`, '#7F77DD');
+  }
+  closeModal();
+}
+
+function exportLog() {
+  if (!events.length) return;
+  const lines = ['時間,実時刻,イベント', ...events.map(e => `${e.elapsed},${e.time},"${e.label}"`)];
+  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'match_log.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
