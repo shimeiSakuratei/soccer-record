@@ -214,15 +214,16 @@ function openModal(type) {
   currentModal = type;
   const title = document.getElementById('modal-title');
   const body = document.getElementById('modal-body');
+  const teamSelect = `<label>どちらのチーム？</label><select id="m-team"><option value="home">自チーム</option><option value="away">相手チーム</option></select>`;
   if (type === 'shot') {
     title.textContent = 'シュート記録';
-    body.innerHTML = `<label>背番号</label><input type="number" id="m-num1" placeholder="例: 10" min="1" max="99">`;
+    body.innerHTML = `<label>シュートした選手の背番号（不明な場合は空欄）</label><input type="number" id="m-num1" placeholder="未入力可" min="1" max="99">${teamSelect}`;
   } else if (type === 'goal') {
     title.textContent = 'ゴール記録';
-    body.innerHTML = `<label>得点者の背番号</label><input type="number" id="m-num1" placeholder="例: 9" min="1" max="99"><label>どちらのゴール？</label><select id="m-team"><option value="home">自チーム</option><option value="away">相手チーム</option></select>`;
+    body.innerHTML = `<label>得点者の背番号（不明な場合は空欄）</label><input type="number" id="m-num1" placeholder="未入力可" min="1" max="99">${teamSelect}`;
   } else if (type === 'sub') {
     title.textContent = '選手交代';
-    body.innerHTML = `<label>退く選手の背番号</label><input type="number" id="m-num1" placeholder="例: 7" min="1" max="99"><label>入る選手の背番号</label><input type="number" id="m-num2" placeholder="例: 20" min="1" max="99">`;
+    body.innerHTML = `<label>退く選手の背番号</label><input type="number" id="m-num1" placeholder="例: 7" min="1" max="99"><label>入る選手の背番号</label><input type="number" id="m-num2" placeholder="例: 20" min="1" max="99">${teamSelect}`;
   }
   document.getElementById('modal-overlay').classList.add('open');
   setTimeout(() => { const f = document.getElementById('m-num1'); if (f) f.focus(); }, 50);
@@ -243,19 +244,20 @@ function confirmModal() {
   const num1 = num1El ? num1El.value.trim() : '';
   const num2 = num2El ? num2El.value.trim() : '';
 
+  const teamEl = document.getElementById('m-team');
+  const team = teamEl ? teamEl.value : 'home';
+  const teamLabel = team === 'home' ? '自チーム' : '相手チーム';
   if (currentModal === 'shot') {
-    if (!num1) { num1El.focus(); return; }
-    addEvent('shot', 'ti-target', `シュート — #${num1}`, '#378ADD');
+    const player = num1 ? `#${num1}` : '不明';
+    addEvent('shot', 'ti-target', `シュート — ${player}（${teamLabel}）`, '#378ADD');
   } else if (currentModal === 'goal') {
-    if (!num1) { num1El.focus(); return; }
-    const team = document.getElementById('m-team').value;
+    const player = num1 ? `#${num1}` : '不明';
     if (team === 'home') { scoreHome++; document.getElementById('score-home').textContent = scoreHome; }
     else { scoreAway++; document.getElementById('score-away').textContent = scoreAway; }
-    const label = team === 'home' ? `ゴール — #${num1}（自チーム）` : `ゴール — #${num1}（相手チーム）`;
-    addEvent('goal', 'ti-ball-football', label, '#D85A30');
+    addEvent('goal', 'ti-ball-football', `ゴール — ${player}（${teamLabel}）`, '#D85A30');
   } else if (currentModal === 'sub') {
     if (!num1 || !num2) { (num1 ? num2El : num1El).focus(); return; }
-    addEvent('sub', 'ti-arrows-exchange', `交代 — #${num1} → #${num2}`, '#7F77DD');
+    addEvent('sub', 'ti-arrows-exchange', `交代 — #${num1} → #${num2}（${teamLabel}）`, '#7F77DD');
   }
   closeModal();
 }
