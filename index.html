@@ -39,8 +39,10 @@ h1 { font-size: 18px; font-weight: 500; margin-bottom: 1.5rem; color: #1a1a18; }
 .log { border: 0.5px solid #d3d1c7; border-radius: 12px; overflow: hidden; }
 .log-header { padding: 10px 14px; background: #f1efe8; font-size: 13px; font-weight: 500; color: #5f5e5a; display: flex; justify-content: space-between; align-items: center; }
 .log-list { max-height: 300px; overflow-y: auto; background: #fff; }
-.log-item { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 0.5px solid #d3d1c7; font-size: 13px; color: #1a1a18; }
+.log-item { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 0.5px solid #d3d1c7; font-size: 13px; color: #1a1a18; cursor: pointer; }
+.log-item:hover { background: #f7f6f2; }
 .log-item:first-child { border-top: none; }
+.log-edit-hint { margin-left: auto; font-size: 11px; color: #b4b2a9; }
 .log-time { font-variant-numeric: tabular-nums; color: #888780; min-width: 46px; font-size: 12px; }
 .log-icon { font-size: 16px; width: 20px; text-align: center; }
 .empty-log { padding: 1.5rem; text-align: center; font-size: 13px; color: #888780; }
@@ -101,94 +103,159 @@ h1 { font-size: 18px; font-weight: 500; margin-bottom: 1.5rem; color: #1a1a18; }
     <div id="modal-body"></div>
     <div class="modal-btns">
       <button onclick="closeModal()">キャンセル</button>
-      <button class="primary" onclick="confirmModal()">記録する</button>
+      <button class="primary" id="modal-confirm" onclick="confirmModal()">記録する</button>
     </div>
+    <button id="modal-delete" onclick="deleteEvent()" style="display:none;width:100%;margin-top:10px;padding:8px;border-radius:8px;border:0.5px solid #f09595;background:#fcebeb;color:#a32d2d;cursor:pointer;font-size:13px;font-family:inherit;">この記録を削除</button>
   </div>
 </div>
 
 <script>
-let timerInterval = null;
-let elapsedSeconds = 0;
-let running = false;
+// ===== イベント種別の定義 =====
+const TYPE_META = {
+  'kickoff':     { name: 'キックオフ', icon: 'ti-player-play',     color: '#1D9E75', editable: false },
+  'shot':        { name: 'シュート',   icon: 'ti-target',          color: '#378ADD', editable: true,  fields: ['num', 'team'] },
+  'goal':        { name: 'ゴール',     icon: 'ti-ball-football',   color: '#D85A30', editable: true,  fields: ['num', 'team'] },
+  'halftime':    { name: '前半終了',   icon: 'ti-player-pause',    color: '#BA7517', editable: false },
+  'second-half': { name: '後半開始',   icon: 'ti-player-play',     color: '#1D9E75', editable: false },
+  'sub':         { name: '交代',       icon: 'ti-arrows-exchange', color: '#7F77DD', editable: true,  fields: ['sub', 'team'] },
+  'end':         { name: '試合終了',   icon: 'ti-flag',            color: '#BA7517', editable: false },
+};
+
 let phase = 'pre';
-let events = [];
-let currentModal = null;
-let scoreHome = 0;
-let scoreAway = 0;
+let events = [];            // { id, type, ts, periodStart, num, num2, team }
+let nextId = 1;
+let running = false;
+let periodStartEpoch = 0;   // 現在のピリオドのキックオフ実時刻（epoch ms）
+let frozenMs = 0;          // 停止中に表示する経過ミリ秒
+let timerInterval = null;
+let modalState = null;     // { mode: 'add'|'edit', type, editId }
 
 function pad(n) { return String(n).padStart(2, '0'); }
-function fmtTimer(s) { return pad(Math.floor(s / 60)) + ':' + pad(s % 60); }
-function nowTime() {
-  const d = new Date();
+function fmtTimer(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return pad(Math.floor(s / 60)) + ':' + pad(s % 60);
+}
+function fmtClock(ts) {
+  const d = new Date(ts);
   return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 
-function startTimer() {
-  if (running) return;
-  running = true;
-  timerInterval = setInterval(() => {
-    elapsedSeconds++;
-    document.getElementById('timer').textContent = fmtTimer(elapsedSeconds);
-  }, 1000);
+// ===== タイマー（実時刻から毎回計算 → バックグラウンドでもズレない）=====
+function tick() {
+  const ms = running ? (Date.now() - periodStartEpoch) : frozenMs;
+  document.getElementById('timer').textContent = fmtTimer(ms);
 }
-
+function startTimer() {
+  running = true;
+  periodStartEpoch = Date.now();
+  if (timerInterval) clearInterval(timerInterval);
+  timerInterval = setInterval(tick, 250);
+  tick();
+}
 function stopTimer() {
+  if (running) frozenMs = Date.now() - periodStartEpoch;
   running = false;
   clearInterval(timerInterval);
+  timerInterval = null;
+  tick();
 }
-
 function resetTimer() {
-  stopTimer();
-  elapsedSeconds = 0;
+  frozenMs = 0;
   document.getElementById('timer').textContent = '00:00';
 }
+// タブ復帰時に即時補正
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-function addEvent(type, icon, label, color) {
-  const e = { time: nowTime(), elapsed: fmtTimer(elapsedSeconds), type, label };
+function teamLabelOf(team) {
+  if (team === 'home') return '自チーム';
+  if (team === 'away') return '相手チーム';
+  return '';
+}
+
+// ===== イベント追加 =====
+function pushEvent(type, data) {
+  const e = Object.assign({ id: nextId++, type, ts: Date.now(), periodStart: periodStartEpoch }, data);
   events.push(e);
+  renderLog();
+  return e;
+}
+
+// ===== ログ描画（毎回再構築）=====
+function elapsedOf(e) {
+  return e.periodStart ? fmtTimer(e.ts - e.periodStart) : '00:00';
+}
+function jerseyText(e) {
+  if (e.type === 'sub') return `#${e.num} → #${e.num2}`;
+  if (e.num) return `#${e.num}`;
+  return '不明';
+}
+function labelOf(e) {
+  const m = TYPE_META[e.type];
+  if (e.type === 'sub') return `交代 — #${e.num} → #${e.num2}（${teamLabelOf(e.team)}）`;
+  if (e.type === 'shot' || e.type === 'goal') return `${m.name} — ${e.num ? '#' + e.num : '不明'}（${teamLabelOf(e.team)}）`;
+  return m.name;
+}
+function renderLog() {
   const list = document.getElementById('log-list');
-  if (list.querySelector('.empty-log')) list.innerHTML = '';
-  const item = document.createElement('div');
-  item.className = 'log-item';
-  item.innerHTML = `<span class="log-time">${e.elapsed}</span><span class="log-icon" style="color:${color}"><i class="ti ${icon}" aria-hidden="true"></i></span><span>${label}</span><span style="margin-left:auto;font-size:11px;color:#888780">${e.time}</span>`;
-  list.insertBefore(item, list.firstChild);
+  if (!events.length) {
+    list.innerHTML = '<div class="empty-log">記録はまだありません</div>';
+    return;
+  }
+  list.innerHTML = '';
+  events.slice().reverse().forEach(e => {
+    const m = TYPE_META[e.type];
+    const item = document.createElement('div');
+    item.className = 'log-item';
+    item.onclick = () => openEdit(e.id);
+    item.innerHTML =
+      `<span class="log-time">${elapsedOf(e)}</span>` +
+      `<span class="log-icon" style="color:${m.color}"><i class="ti ${m.icon}" aria-hidden="true"></i></span>` +
+      `<span>${labelOf(e)}</span>` +
+      (m.editable ? '<span class="log-edit-hint"><i class="ti ti-pencil" aria-hidden="true"></i></span>' : '') +
+      `<span style="margin-left:auto;font-size:11px;color:#888780">${fmtClock(e.ts)}</span>`;
+    list.appendChild(item);
+  });
 }
 
-function setBtn(id, enabled) {
-  document.getElementById(id).disabled = !enabled;
+function recalcScore() {
+  let h = 0, a = 0;
+  events.forEach(e => { if (e.type === 'goal') { if (e.team === 'home') h++; else if (e.team === 'away') a++; } });
+  document.getElementById('score-home').textContent = h;
+  document.getElementById('score-away').textContent = a;
 }
 
+function setBtn(id, enabled) { document.getElementById(id).disabled = !enabled; }
+
+// ===== 試合進行 =====
 function doKickoff() {
   startTimer();
   phase = 'first';
   document.getElementById('period-badge').textContent = '前半';
   document.getElementById('score').style.display = '';
-  addEvent('kickoff', 'ti-player-play', 'キックオフ', '#1D9E75');
+  pushEvent('kickoff', {});
   setBtn('btn-kickoff', false);
   setBtn('btn-shot', true);
   setBtn('btn-goal', true);
   setBtn('btn-halftime', true);
   setBtn('btn-sub', true);
 }
-
 function doHalftime() {
+  pushEvent('halftime', {});
   stopTimer();
   phase = 'half';
   document.getElementById('period-badge').textContent = '前半終了';
-  addEvent('halftime', 'ti-player-pause', '前半終了', '#BA7517');
   setBtn('btn-shot', false);
   setBtn('btn-goal', false);
   setBtn('btn-halftime', false);
   setBtn('btn-sub', false);
   setBtn('btn-second-half', true);
 }
-
 function doSecondHalf() {
   resetTimer();
   startTimer();
   phase = 'second';
   document.getElementById('period-badge').textContent = '後半';
-  addEvent('second-half', 'ti-player-play', '後半開始', '#1D9E75');
+  pushEvent('second-half', {});
   setBtn('btn-second-half', false);
   setBtn('btn-shot', true);
   setBtn('btn-goal', true);
@@ -198,74 +265,111 @@ function doSecondHalf() {
   hb.onclick = doMatchEnd;
   hb.disabled = false;
 }
-
 function doMatchEnd() {
+  pushEvent('end', {});
   stopTimer();
   phase = 'end';
   document.getElementById('period-badge').textContent = '試合終了';
-  addEvent('end', 'ti-flag', '試合終了', '#BA7517');
   setBtn('btn-shot', false);
   setBtn('btn-goal', false);
   setBtn('btn-halftime', false);
   setBtn('btn-sub', false);
 }
 
-function openModal(type) {
-  currentModal = type;
-  const title = document.getElementById('modal-title');
-  const body = document.getElementById('modal-body');
-  const teamSelect = `<label>どちらのチーム？</label><select id="m-team"><option value="home">自チーム</option><option value="away">相手チーム</option></select>`;
-  if (type === 'shot') {
-    title.textContent = 'シュート記録';
-    body.innerHTML = `<label>シュートした選手の背番号（不明な場合は空欄）</label><input type="number" id="m-num1" placeholder="未入力可" min="1" max="99">${teamSelect}`;
-  } else if (type === 'goal') {
-    title.textContent = 'ゴール記録';
-    body.innerHTML = `<label>得点者の背番号（不明な場合は空欄）</label><input type="number" id="m-num1" placeholder="未入力可" min="1" max="99">${teamSelect}`;
-  } else if (type === 'sub') {
-    title.textContent = '選手交代';
-    body.innerHTML = `<label>退く選手の背番号</label><input type="number" id="m-num1" placeholder="例: 7" min="1" max="99"><label>入る選手の背番号</label><input type="number" id="m-num2" placeholder="例: 20" min="1" max="99">${teamSelect}`;
+// ===== モーダル（記録の追加・編集共通）=====
+function teamSelectHtml(selected) {
+  return `<label>どちらのチーム？</label><select id="m-team">` +
+    `<option value="home"${selected === 'home' ? ' selected' : ''}>自チーム</option>` +
+    `<option value="away"${selected === 'away' ? ' selected' : ''}>相手チーム</option></select>`;
+}
+function buildModalBody(type, e) {
+  if (type === 'shot' || type === 'goal') {
+    const label = type === 'shot' ? 'シュートした選手の背番号（不明な場合は空欄）' : '得点者の背番号（不明な場合は空欄）';
+    return `<label>${label}</label><input type="number" id="m-num1" placeholder="未入力可" min="1" max="99" value="${e ? (e.num || '') : ''}">` + teamSelectHtml(e ? e.team : 'home');
   }
+  if (type === 'sub') {
+    return `<label>退く選手の背番号</label><input type="number" id="m-num1" placeholder="例: 7" min="1" max="99" value="${e ? (e.num || '') : ''}">` +
+      `<label>入る選手の背番号</label><input type="number" id="m-num2" placeholder="例: 20" min="1" max="99" value="${e ? (e.num2 || '') : ''}">` +
+      teamSelectHtml(e ? e.team : 'home');
+  }
+  return '';
+}
+function openModal(type) {
+  modalState = { mode: 'add', type };
+  document.getElementById('modal-title').textContent = TYPE_META[type].name + '記録';
+  document.getElementById('modal-body').innerHTML = buildModalBody(type, null);
+  document.getElementById('modal-confirm').textContent = '記録する';
+  document.getElementById('modal-delete').style.display = 'none';
   document.getElementById('modal-overlay').classList.add('open');
   setTimeout(() => { const f = document.getElementById('m-num1'); if (f) f.focus(); }, 50);
 }
-
+function openEdit(id) {
+  const e = events.find(x => x.id === id);
+  if (!e || !TYPE_META[e.type].editable) return;
+  modalState = { mode: 'edit', type: e.type, editId: id };
+  document.getElementById('modal-title').textContent = TYPE_META[e.type].name + 'を編集';
+  document.getElementById('modal-body').innerHTML = buildModalBody(e.type, e);
+  document.getElementById('modal-confirm').textContent = '更新する';
+  document.getElementById('modal-delete').style.display = '';
+  document.getElementById('modal-overlay').classList.add('open');
+}
 function closeModal() {
   document.getElementById('modal-overlay').classList.remove('open');
-  currentModal = null;
+  modalState = null;
 }
-
-function closeModalOutside(e) {
-  if (e.target === document.getElementById('modal-overlay')) closeModal();
+function closeModalOutside(ev) {
+  if (ev.target === document.getElementById('modal-overlay')) closeModal();
 }
-
+function readModalInputs() {
+  const n1 = document.getElementById('m-num1');
+  const n2 = document.getElementById('m-num2');
+  const t = document.getElementById('m-team');
+  return {
+    num: n1 ? n1.value.trim() : '',
+    num2: n2 ? n2.value.trim() : '',
+    team: t ? t.value : 'home',
+    n1El: n1, n2El: n2,
+  };
+}
 function confirmModal() {
-  const num1El = document.getElementById('m-num1');
-  const num2El = document.getElementById('m-num2');
-  const num1 = num1El ? num1El.value.trim() : '';
-  const num2 = num2El ? num2El.value.trim() : '';
+  const type = modalState.type;
+  const v = readModalInputs();
+  if (type === 'sub' && (!v.num || !v.num2)) { (v.num ? v.n2El : v.n1El).focus(); return; }
 
-  const teamEl = document.getElementById('m-team');
-  const team = teamEl ? teamEl.value : 'home';
-  const teamLabel = team === 'home' ? '自チーム' : '相手チーム';
-  if (currentModal === 'shot') {
-    const player = num1 ? `#${num1}` : '不明';
-    addEvent('shot', 'ti-target', `シュート — ${player}（${teamLabel}）`, '#378ADD');
-  } else if (currentModal === 'goal') {
-    const player = num1 ? `#${num1}` : '不明';
-    if (team === 'home') { scoreHome++; document.getElementById('score-home').textContent = scoreHome; }
-    else { scoreAway++; document.getElementById('score-away').textContent = scoreAway; }
-    addEvent('goal', 'ti-ball-football', `ゴール — ${player}（${teamLabel}）`, '#D85A30');
-  } else if (currentModal === 'sub') {
-    if (!num1 || !num2) { (num1 ? num2El : num1El).focus(); return; }
-    addEvent('sub', 'ti-arrows-exchange', `交代 — #${num1} → #${num2}（${teamLabel}）`, '#7F77DD');
+  if (modalState.mode === 'add') {
+    pushEvent(type, { num: v.num, num2: v.num2, team: v.team });
+  } else {
+    const e = events.find(x => x.id === modalState.editId);
+    if (e) { e.num = v.num; e.num2 = v.num2; e.team = v.team; }
+    renderLog();
   }
+  recalcScore();
+  closeModal();
+}
+function deleteEvent() {
+  if (!modalState || modalState.mode !== 'edit') return;
+  events = events.filter(x => x.id !== modalState.editId);
+  renderLog();
+  recalcScore();
   closeModal();
 }
 
+// ===== CSV エクスポート（列を分離）=====
+function csvCell(s) {
+  s = String(s == null ? '' : s);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
 function exportLog() {
   if (!events.length) return;
-  const lines = ['時間,実時刻,イベント', ...events.map(e => `${e.elapsed},${e.time},"${e.label}"`)];
-  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const header = ['時間', '実時刻', 'イベント', '背番号', 'チーム'];
+  const rows = events.map(e => [
+    elapsedOf(e),
+    fmtClock(e.ts),
+    TYPE_META[e.type].name,
+    e.type === 'sub' ? `${e.num}→${e.num2}` : (e.num || ''),
+    teamLabelOf(e.team),
+  ].map(csvCell).join(','));
+  const blob = new Blob(['﻿' + [header.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
